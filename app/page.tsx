@@ -1,64 +1,130 @@
-import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
+'use client'
 
-export default async function Home() {
-  const supabase = await createClient()
+import { useState, useEffect } from 'react'
+import { createClient } from '@/lib/supabase/client'
+import { getPosts } from '@/lib/supabase/posts'
+import { getUserRole, type UserRole } from '@/lib/supabase/roles'
+import PostCard from '@/components/post-card'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Spinner } from '@/components/ui/spinner'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Separator } from '@/components/ui/separator'
+import type { Post } from '@/lib/supabase/roles'
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+export default function Home() {
+  const [posts, setPosts] = useState<Post[]>([])
+  const [userRole, setUserRole] = useState<UserRole | null>(null)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const supabase = createClient()
 
-  if (!user) {
-    redirect('/auth')
+  useEffect(() => {
+    fetchUserData()
+  }, [])
+
+  const fetchUserData = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) {
+        setCurrentUserId(user.id)
+      }
+
+      const roleData = await getUserRole(supabase)
+      setUserRole(roleData)
+
+      const postsData = await getPosts(roleData === 'moderator' || roleData === 'admin')
+      setPosts(postsData)
+    } catch (error) {
+      console.error('Error fetching data:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const refreshPosts = () => {
+    fetchUserData()
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <Spinner className="h-12 w-12 mx-auto" />
+          <p className="mt-4 text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-8">
         <div className="flex justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">Welcome to Postify</h1>
-          <form action="/auth/logout" method="post">
-            <button
-              type="submit"
-              className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-            >
-              Sign Out
-            </button>
-          </form>
-        </div>
-
-        <div className="bg-white shadow rounded-lg p-6">
-          <h2 className="text-xl font-semibold text-gray-900 mb-4">Your Profile</h2>
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm font-medium text-gray-500">Email</p>
-              <p className="text-lg text-gray-900">{user.email}</p>
-            </div>
-            <div>
-              <p className="text-sm font-medium text-gray-500">User ID</p>
-              <p className="text-sm text-gray-600 font-mono">{user.id}</p>
-            </div>
-            <div>
-              <p className="text-sm font-medium text-gray-500">Last Sign In</p>
-              <p className="text-sm text-gray-600">
-                {user.last_sign_in_at
-                  ? new Date(user.last_sign_in_at).toLocaleString()
-                  : 'Never'
-                }
-              </p>
-            </div>
+          <div>
+            <h1 className="text-3xl font-bold text-foreground">Postify</h1>
+            <p className="text-muted-foreground mt-1">
+              {userRole && (
+                <Badge variant="secondary" className="ml-2">
+                  {userRole}
+                </Badge>
+              )}
+            </p>
+          </div>
+          <div className="flex gap-4 items-center">
+            <Button asChild variant="outline">
+              <a href="/settings">Settings</a>
+            </Button>
+            <Button asChild>
+              <a href="/create">Create Post</a>
+            </Button>
+            <form action="/auth/logout" method="post">
+              <Button type="submit" variant="destructive">
+                Sign Out
+              </Button>
+            </form>
           </div>
         </div>
 
-        <div className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-6">
-          <h3 className="text-lg font-semibold text-blue-900 mb-2">Authentication Status</h3>
-          <p className="text-blue-700">
-            You are successfully authenticated! This page is protected and only visible to authenticated users.
-          </p>
-          <p className="text-blue-600 text-sm mt-2">
-            If you try to access this page while logged out, you'll be automatically redirected to the authentication page.
-          </p>
-        </div>
+        {posts.length === 0 ? (
+          <Card className="p-12 text-center">
+            <CardHeader>
+              <CardTitle>No posts yet</CardTitle>
+              <CardDescription>
+                {userRole === 'moderator' || userRole === 'admin'
+                  ? "There are no posts in the system. Be the first to create one!"
+                  : "No approved posts yet. Create the first post or wait for moderators to approve existing ones."
+                }
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild>
+                <a href="/create">Create First Post</a>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-6">
+            {posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                currentUserRole={userRole}
+                currentUserId={currentUserId}
+                onUpdate={refreshPosts}
+              />
+            ))}
+          </div>
+        )}
+
+        {(userRole === 'moderator' || userRole === 'admin') && posts.some(p => p.status === 'pending') && (
+          <Alert className="mt-8">
+            <AlertDescription>
+              You have pending posts that require your approval. Use the Approve/Reject buttons on the posts above.
+            </AlertDescription>
+          </Alert>
+        )}
       </div>
     </div>
   )
